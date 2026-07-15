@@ -335,9 +335,10 @@ class DockerDriver(Driver):
         host_config: dict[str, Any] = {
             "Binds": [f"{cargo.driver_ref}:{WORKSPACE_MOUNT_PATH}:rw"],
             "Memory": mem_limit,
-            "NanoCpus": nano_cpus,
             "PidsLimit": 256,
         }
+        if nano_cpus > 0:
+            host_config["NanoCpus"] = nano_cpus
 
         # Port publishing (needed for host_port mode, and for auto fallback)
         expose_key = f"{runtime_port}/tcp"
@@ -807,10 +808,11 @@ class DockerDriver(Driver):
         host_config: dict[str, Any] = {
             "Binds": [f"{cargo.driver_ref}:{WORKSPACE_MOUNT_PATH}:rw"],
             "Memory": mem_limit,
-            "NanoCpus": nano_cpus,
             "PidsLimit": 256,
             "NetworkMode": network_name,
         }
+        if nano_cpus > 0:
+            host_config["NanoCpus"] = nano_cpus
 
         # Port publishing for Bay -> container access
         expose_key = f"{spec.runtime_port}/tcp"

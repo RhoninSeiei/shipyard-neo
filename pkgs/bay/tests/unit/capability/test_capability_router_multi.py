@@ -1,8 +1,7 @@
 """Unit tests for CapabilityRouter multi-container routing.
 
-Covers Phase 2 behavior:
-- [`CapabilityRouter._get_adapter()`](pkgs/bay/app/router/capability/capability.py:57) can route by capability
-  to the correct container endpoint/runtime_type using [`Session.containers`](pkgs/bay/app/models/session.py:55).
+Covers Phase 2 behavior: CapabilityRouter._get_adapter() can route by capability
+to the correct container endpoint and runtime_type using Session.containers.
 """
 
 from __future__ import annotations
@@ -14,6 +13,7 @@ import pytest
 from app.errors import CapabilityNotSupportedError
 from app.models.session import Session
 from app.router.capability import CapabilityRouter
+from app.router.capability.adapter_pool import AdapterPool
 
 
 @pytest.fixture
@@ -125,3 +125,52 @@ def test_get_adapter_missing_capability_raises_with_available(mock_sandbox_mgr):
     assert err.details.get("capability") == "gpu"
     # merged and sorted
     assert err.details.get("available") == ["browser", "filesystem", "python"]
+
+
+def test_ship_adapter_pool_is_scoped_by_session(mock_sandbox_mgr):
+    router = CapabilityRouter(
+        mock_sandbox_mgr,
+        adapter_pool=AdapterPool(max_size=8, ttl_seconds=60),
+    )
+    first = Session(
+        id="sess-first",
+        sandbox_id="sbx-first",
+        runtime_type="ship",
+        endpoint="http://shared-ship:8123",
+    )
+    second = Session(
+        id="sess-second",
+        sandbox_id="sbx-second",
+        runtime_type="ship",
+        endpoint="http://shared-ship:8123",
+    )
+
+    first_adapter = router._get_adapter(first)
+    repeated_adapter = router._get_adapter(first)
+    second_adapter = router._get_adapter(second)
+
+    assert first_adapter is repeated_adapter
+    assert first_adapter is not second_adapter
+    assert first_adapter._session_id == "sess-first"
+    assert second_adapter._session_id == "sess-second"
+
+
+def test_gull_adapter_pool_remains_shared_across_sessions(mock_sandbox_mgr):
+    router = CapabilityRouter(
+        mock_sandbox_mgr,
+        adapter_pool=AdapterPool(max_size=8, ttl_seconds=60),
+    )
+    first = Session(
+        id="sess-first",
+        sandbox_id="sbx-first",
+        runtime_type="gull",
+        endpoint="http://shared-gull:8115",
+    )
+    second = Session(
+        id="sess-second",
+        sandbox_id="sbx-second",
+        runtime_type="gull",
+        endpoint="http://shared-gull:8115",
+    )
+
+    assert router._get_adapter(first) is router._get_adapter(second)

@@ -134,13 +134,19 @@ def _sandbox_to_response_at_time(
     )
 
 
-def _make_adapter(endpoint: str, runtime_type: str) -> BaseAdapter:
+def _make_adapter(
+    endpoint: str,
+    runtime_type: str,
+    *,
+    session_id: str | None = None,
+) -> BaseAdapter:
     """Create or retrieve a cached adapter for a container endpoint."""
-    pool_key = f"{endpoint}::{runtime_type}"
+    pool_scope = session_id if runtime_type == "ship" else "shared"
+    pool_key = f"{endpoint}::{runtime_type}::{pool_scope}"
 
     def factory() -> BaseAdapter:
         if runtime_type == "ship":
-            return ShipAdapter(endpoint)
+            return ShipAdapter(endpoint, session_id=session_id)
         if runtime_type == "gull":
             return GullAdapter(endpoint)
         raise ValueError(f"Unknown runtime type: {runtime_type}")
@@ -150,6 +156,8 @@ def _make_adapter(endpoint: str, runtime_type: str) -> BaseAdapter:
 
 async def _query_single_container(
     container: dict,
+    *,
+    session_id: str | None = None,
 ) -> ContainerRuntimeResponse:
     """Query runtime version and health for a single container.
 
@@ -167,7 +175,11 @@ async def _query_single_container(
 
     if endpoint and status == "running":
         try:
-            adapter = _make_adapter(endpoint, runtime_type)
+            adapter = _make_adapter(
+                endpoint,
+                runtime_type,
+                session_id=session_id,
+            )
 
             # Query meta (cached) and health (real-time) concurrently
             meta_task = asyncio.create_task(adapter.get_meta())
@@ -237,7 +249,10 @@ async def _query_containers_status(
     try:
         results = await asyncio.wait_for(
             asyncio.gather(
-                *[_query_single_container(c) for c in containers_data],
+                *[
+                    _query_single_container(c, session_id=session.id)
+                    for c in containers_data
+                ],
                 return_exceptions=True,
             ),
             timeout=_CONTAINER_QUERY_TIMEOUT,

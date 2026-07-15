@@ -150,10 +150,11 @@ class CapabilityRouter:
 
         final_endpoint = endpoint
         final_runtime_type = runtime_type
+        final_session_id = session.id
 
         def factory() -> BaseAdapter:
             if final_runtime_type == "ship":
-                return ShipAdapter(final_endpoint)
+                return ShipAdapter(final_endpoint, session_id=final_session_id)
             if final_runtime_type == "gull":
                 return GullAdapter(final_endpoint)
             raise ValueError(f"Unknown runtime type: {final_runtime_type}")
@@ -161,7 +162,8 @@ class CapabilityRouter:
         # Use endpoint + runtime_type as cache key to prevent stale adapter
         # when Docker reassigns a host port previously used by a different
         # runtime type (e.g., Ship port recycled to Gull).
-        pool_key = f"{final_endpoint}::{final_runtime_type}"
+        pool_scope = final_session_id if final_runtime_type == "ship" else "shared"
+        pool_key = f"{final_endpoint}::{final_runtime_type}::{pool_scope}"
         return self._adapter_pool.get_or_create(pool_key, factory)
 
     @staticmethod

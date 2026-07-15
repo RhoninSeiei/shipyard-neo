@@ -19,10 +19,12 @@ import pytest
 from app.api.v1.sandboxes import (
     ContainerRuntimeResponse,
     SandboxResponse,
+    _make_adapter,
     _query_containers_status,
     _query_single_container,
 )
 from app.models.session import Session
+from app.router.capability.adapter_pool import default_adapter_pool
 from app.utils.datetime import utcnow
 
 # -- Model serialization tests --
@@ -328,6 +330,46 @@ class TestQuerySingleContainer:
         assert result.healthy is None
 
 
+class TestStatusAdapterPool:
+    """Status queries must isolate Ship state while reusing shared Gull state."""
+
+    def setup_method(self):
+        default_adapter_pool.clear()
+
+    def teardown_method(self):
+        default_adapter_pool.clear()
+
+    def test_ship_adapter_is_scoped_by_session(self):
+        first = _make_adapter(
+            "http://shared-ship:8123",
+            "ship",
+            session_id="sess-first",
+        )
+        second = _make_adapter(
+            "http://shared-ship:8123",
+            "ship",
+            session_id="sess-second",
+        )
+
+        assert first is not second
+        assert first._session_id == "sess-first"
+        assert second._session_id == "sess-second"
+
+    def test_gull_adapter_remains_shared_across_sessions(self):
+        first = _make_adapter(
+            "http://shared-gull:8115",
+            "gull",
+            session_id="sess-first",
+        )
+        second = _make_adapter(
+            "http://shared-gull:8115",
+            "gull",
+            session_id="sess-second",
+        )
+
+        assert first is second
+
+
 class TestQueryContainersStatus:
     """Tests for _query_containers_status helper."""
 
@@ -345,8 +387,36 @@ class TestQueryContainersStatus:
         session.endpoint = endpoint
         session.runtime_type = runtime_type
         session.is_ready = is_ready
+        session.id = "sess-test"
         session.sandbox_id = "sb-test"
         return session
+
+    @pytest.mark.asyncio
+    async def test_container_queries_receive_session_id(self):
+        containers = [
+            {
+                "name": "ship",
+                "runtime_type": "ship",
+                "status": "running",
+                "endpoint": "http://localhost:8123",
+                "capabilities": ["python"],
+            }
+        ]
+        session = self._make_session(containers=containers)
+        response = ContainerRuntimeResponse(
+            name="ship",
+            runtime_type="ship",
+            status="running",
+            capabilities=["python"],
+        )
+
+        with patch(
+            "app.api.v1.sandboxes._query_single_container",
+            AsyncMock(return_value=response),
+        ) as query:
+            await _query_containers_status(session)
+
+        query.assert_awaited_once_with(containers[0], session_id="sess-test")
 
     @pytest.mark.asyncio
     async def test_no_containers_no_endpoint(self):
@@ -401,7 +471,8 @@ class TestQueryContainersStatus:
         ship_meta = FakeRuntimeMeta(name="ship", version="0.1.2")
         gull_meta = FakeRuntimeMeta(name="gull", version="0.1.2")
 
-        def make_adapter(endpoint, runtime_type):
+        def make_adapter(endpoint, runtime_type, *, session_id=None):
+            assert session_id == "sess-test"
             adapter = AsyncMock()
             if runtime_type == "ship":
                 adapter.get_meta.return_value = ship_meta
@@ -434,7 +505,8 @@ class TestQueryContainersStatus:
         ]
         session = self._make_session(containers=containers)
 
-        async def slow_query(container):
+        async def slow_query(container, *, session_id=None):
+            assert session_id == "sess-test"
             await asyncio.sleep(10)
             return ContainerRuntimeResponse(
                 name="ship",

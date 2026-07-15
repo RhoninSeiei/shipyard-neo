@@ -53,11 +53,18 @@ class ShipAdapter(BaseAdapter):
         base_url: str,
         *,
         timeout: float = 30.0,
+        session_id: str | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
+        self._session_id = session_id
+        self._headers = {"X-SESSION-ID": session_id} if session_id else {}
         self._meta_cache: RuntimeMeta | None = None
-        self._log = logger.bind(adapter="ship", base_url=base_url)
+        self._log = logger.bind(
+            adapter="ship",
+            base_url=base_url,
+            session_id=session_id,
+        )
 
     def supported_capabilities(self) -> list[str]:
         return self.SUPPORTED_CAPABILITIES
@@ -82,6 +89,7 @@ class ShipAdapter(BaseAdapter):
                     method,
                     url,
                     json=json,
+                    headers=self._headers,
                     timeout=request_timeout,
                 )
             else:
@@ -91,6 +99,7 @@ class ShipAdapter(BaseAdapter):
                         method,
                         url,
                         json=json,
+                        headers=self._headers,
                         timeout=request_timeout,
                     )
 
@@ -159,6 +168,7 @@ class ShipAdapter(BaseAdapter):
             if client is not None:
                 response = await client.get(
                     f"{self._base_url}/health",
+                    headers=self._headers,
                     timeout=5.0,
                 )
             else:
@@ -166,6 +176,7 @@ class ShipAdapter(BaseAdapter):
                 async with httpx.AsyncClient(trust_env=False) as temp_client:
                     response = await temp_client.get(
                         f"{self._base_url}/health",
+                        headers=self._headers,
                         timeout=5.0,
                     )
             return response.status_code == 200
